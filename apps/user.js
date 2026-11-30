@@ -17,11 +17,11 @@ export const rule = {
 		describe: "更新抽卡记录"
 	},
 	gcPaylog: {
-		reg: "^#*(刷新|获取|导出)(充值|氪金)记录$",
+		reg: "^#*(刷新|更新|获取|导出)(充值|氪金)记录$",
 		describe: "刷新充值记录"
 	},
 	srPaylog: {
-		reg: "^(?:\\*(?:刷新|获取|导出)(?:充值|氪金|古老梦华)记录|#*(?:(?:星铁|星穹铁道)(?:刷新|获取|导出)(?:充值|氪金|古老梦华)记录|(?:刷新|获取|导出)(?:(?:星铁|星穹铁道)(?:充值|氪金)|古老梦华)记录))$",
+		reg: "^(?:\\*(?:刷新|更新|获取|导出)(?:充值|氪金|古老梦华)记录|#*(?:(?:星铁|星穹铁道)(?:刷新|更新|获取|导出)(?:充值|氪金|古老梦华)记录|(?:刷新|更新|获取|导出)(?:(?:星铁|星穹铁道)(?:充值|氪金)|古老梦华)记录))$",
 		describe: "刷新星穹铁道古老梦华记录"
 	},
 	mytoken: {
@@ -196,25 +196,37 @@ async function resolveSrPayRole(e, user) {
 
 	if (entries.length === 0) return false;
 
-	let srData = entries.find(item => String(item?.region || '').startsWith('prod_'));
+	// 优先使用绑定记录中的游戏业务标识，不能仅凭 prod_ 判断星铁：
+	// 绝区零与星铁可能使用相同的服务器 region。
+	let srUid = String(e?.user?._games?.sr?.uid || await redis.get(`Yz:starrail:mys:qq-uid:${e.user_id}`) || '');
+	let srData = entries.find(item => {
+		let gameBiz = String(item?.game_biz || '').toLowerCase();
+		let region = String(item?.region || '').toLowerCase();
+		return gameBiz === 'hkrpg_cn' || region === 'hkrpg_cn';
+	});
+
+	// 兼容没有 game_biz 的旧记录：只有明确的星铁 UID 映射才能作为依据。
+	if (!srData && srUid) {
+		srData = entries.find(item => String(item.uid || item._tokenKey) === srUid);
+	}
 	if (srData) {
+		let uid = String(srData.uid || srData._tokenKey);
 		return {
 			...srData,
-			uid: String(srData.uid || srData._tokenKey),
-			_tokenUid: String(srData.uid || srData._tokenKey)
+			uid,
+			_tokenUid: uid
 		};
 	}
 
 	let tokenData = entries[0];
 	let tokenUid = String(tokenData.uid || tokenData._tokenKey || '');
 
-	let srUid = e?.user?._games?.sr?.uid || await redis.get(`Yz:starrail:mys:qq-uid:${e.user_id}`);
 	if (srUid) {
-		let sameUid = entries.find(item => String(item.uid || item._tokenKey) === String(srUid));
+		let sameUid = entries.find(item => String(item.uid || item._tokenKey) === srUid);
 		let source = sameUid || tokenData;
 		return {
 			...source,
-			uid: String(srUid),
+			uid: srUid,
 			region: getSrServer(srUid),
 			_tokenUid: String(source.uid || source._tokenKey || tokenUid)
 		};

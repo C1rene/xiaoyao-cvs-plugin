@@ -87,17 +87,44 @@ export default class user {
     }
 
     async getCkData() {
-        // 账号信息查询只展示已绑定的游戏 UID。
+        // 按 game_biz 区分游戏；星铁与绝区零可能共用 prod_* region，不能用 region 前缀判断。
         const records = await gsCfg.getUserStoken(this.e.user_id);
+        const starRailUid = String(this.e?.user?._games?.sr?.uid || await redis.get(`Yz:starrail:mys:qq-uid:${this.e.user_id}`) || '');
         const sumData = {};
-        const counters = { "原神": 0, "星穹铁道": 0 };
+        const counters = {};
+        const gameNames = {
+            hk4e_cn: "原神",
+            hkrpg_cn: "星穹铁道",
+            nap_cn: "绝区零",
+            bh3_cn: "崩坏3",
+            bh2_cn: "崩坏2",
+            nxx_cn: "未定事件簿"
+        };
+
         for (const [key, record] of Object.entries(records || {})) {
             if (!record) continue;
-            const uid = String(record.uid || '');
+            const uid = String(record.uid || key || '');
             if (!uid) continue;
-            const isStarRail = String(record.region || "").startsWith("prod_");
-            const gameName = isStarRail ? "星穹铁道" : "原神";
-            counters[gameName] += 1;
+
+            const gameBiz = String(record.game_biz || '').toLowerCase();
+            const region = String(record.region || '').toLowerCase();
+            let gameName = gameNames[gameBiz];
+
+            // 兼容旧记录：精确的星铁 UID 映射优先；region 本身明确是 game_biz 时也可识别。
+            if (!gameName) {
+                if (uid === starRailUid || region === 'hkrpg_cn') {
+                    gameName = "星穹铁道";
+                } else if (region === 'nap_cn') {
+                    gameName = "绝区零";
+                } else if (region === 'hk4e_cn' || (region && !region.startsWith('prod_'))) {
+                    gameName = "原神";
+                } else {
+                    // 旧版 prod_* 记录无法单独区分星铁和绝区零，不猜测游戏归属。
+                    gameName = "其他游戏";
+                }
+            }
+
+            counters[gameName] = (counters[gameName] || 0) + 1;
             sumData[`${gameName}${counters[gameName]}`] = {
                 "游戏UID": uid,
                 "服务器": record.region_name || record.region || "未知"
