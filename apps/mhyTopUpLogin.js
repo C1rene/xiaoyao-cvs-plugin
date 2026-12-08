@@ -6,7 +6,7 @@ import {
 } from "../components/index.js";
 export const rule = {
 	qrCodeLogin: {
-		reg: `^(?:[#*%])?(?:原神|星铁|绝区零)?(扫码|二维码|辅助)(登录|绑定|登陆)$`,
+		reg: `^(?:[#*%])?(?:原神|星铁|绝区零|星布|因缘)?(扫码|二维码|辅助)(登录|绑定|登陆)$`,
 		describe: "扫码登录"
 	},
 	UserPassMsg: {

@@ -3,6 +3,8 @@ import {
 	Cfg
 } from "../components/index.js";
 import moment from 'moment';
+import fs from 'node:fs';
+import YAML from 'yaml';
 import Common from "../components/Common.js";
 import gsCfg from '../model/gsCfg.js';
 import User from "../model/user.js"
@@ -45,7 +47,7 @@ export const rule = {
 		describe: "查看Cookie与Stoken绑定帮助"
 	},
 	updCookie: {
-		reg: "^#*(刷新|更新|获取)(ck|cookie)$",
+		reg: "^#*(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?(刷新|更新|获取)(c|C)(oo)?k(ie)?$",
 		describe: "刷新cookie"
 	}
 }
@@ -467,10 +469,6 @@ export async function delStoken(e) {
 }
 export async function updCookie(e) {
 	let stoken = await gsCfg.getUserStoken(e.user_id);
-	if (Object.keys(stoken || {}).length === 0) {
-		e.reply("请先绑定stoken\n发送【stoken帮助】查看配置教程")
-		return true;
-	}
 	let isGet = e.msg.includes("获取")
 	if (!e.isPrivate && isGet) {
 		e.reply("请私聊发送")
@@ -490,44 +488,152 @@ export async function updCookie(e) {
 		if (!accountGroups.has(accountKey)) accountGroups.set(accountKey, { record, keys: [] });
 		accountGroups.get(accountKey).keys.push(key);
 	}
+
+	// 国际服 Stoken 由 Genshin 绑定管理；同时补入仅存在于 Genshin YAML 的账号。
+	// 小遥本地已有的 Stuid 分组及其去重策略保持不变。
+	let GenshinCfg = null;
+	let GenshinMysApi = null;
+	let genshinStokens = {};
+	try {
+		const [cfgModule, apiModule] = await Promise.all([
+			import(`file://${_path}/plugins/genshin/model/Cfg.js`),
+			import(`file://${_path}/plugins/genshin/model/mys/mysApi.js`)
+		]);
+		GenshinCfg = cfgModule.default;
+		GenshinMysApi = apiModule.default;
+		genshinStokens = await GenshinCfg.getsks(false, e.user_id, false, true) || {};
+	} catch (error) {
+		logger.warn(`[CK手动刷新] 读取 Genshin Stoken 数据失败：${error?.message || error}`);
+	}
+
+	const genshinByStuid = new Map();
+	for (const item of Object.values(genshinStokens || {})) {
+		if (!item?.stuid || !item?.stoken) continue;
+		const accountId = String(item.stuid);
+		if (!genshinByStuid.has(accountId)) genshinByStuid.set(accountId, item);
+	}
+	for (const [accountId, genshinRecord] of genshinByStuid) {
+		if (accountGroups.has(accountId)) {
+			accountGroups.get(accountId).genshinRecord = genshinRecord;
+		} else {
+			accountGroups.set(accountId, {
+				record: genshinRecord,
+				keys: [],
+				genshinRecord,
+				source: 'genshin'
+			});
+		}
+	}
+
 	if (accountGroups.size === 0) {
-		e.reply("Stoken 数据不完整，请重新扫码绑定")
+		e.reply("请先绑定stoken\n发送【stoken帮助】查看配置教程")
 		await utils.replyMake(e, sendMsg, 0)
 		return true;
 	}
 
 	for (const [accountId, group] of accountGroups) {
-		const record = group.record;
-		const roleUid = String(record.uid || '');
+		const record = group.record || {};
+		const genshinRecord = group.genshinRecord || null;
+		// Genshin 的服别解析结果优先用于判断国际服；解析不明确时交给 Genshin 交换器安全判定。
+		const useGenshinExchange = genshinRecord
+			? genshinRecord.type !== 'mys'
+			: record.type === 'hoyolab';
+		const sourceRecord = useGenshinExchange && genshinRecord ? genshinRecord : record;
+		const roleUid = String(sourceRecord.uid || record.uid || '');
 		e.uid = roleUid || '1';
 		e.region = roleUid ? getServer(roleUid) : 'cn_gf01';
-		// 设备身份由 Genshin DeviceManager 根据当前 stuid 自动取得；不再读取 MysUser 或旧 Redis 键。
-		const mid = String(record.mid || '').trim();
+
+		const mid = String(sourceRecord.mid || record.mid || genshinRecord?.mid || '').trim();
+		const stokenValue = String(sourceRecord.stoken || record.stoken || genshinRecord?.stoken || '').trim();
 		if (!mid) {
-			e.reply(`账号:${accountId} 缺少 MID，无法生成完整 v2 CK。请重新扫码绑定以补齐 MID；原有 SK 已保留。`);
+			e.reply(`账号:${accountId} 缺少 MID，无法生成完整 v2 CK。请重新绑定 Stoken 以补齐 MID；原有 SK 已保留。`);
 			continue;
 		}
-		let cookies = `uid=${record.stuid}&stoken=${record.stoken}&mid=${mid}`;
-		const data = { cookies, isOs: false };
-		// 每个 stuid 只执行一次 type=2 / type=4，避免同账号多游戏角色重复交换。
-		const [ltokenRes, cookieRes] = await Promise.all([
-			user.getData("getLtoken", { cookies }, false),
-			user.getData("bbsGetCookie", data, false)
-		]);
-		const ltoken = ltokenRes?.data?.ltoken || ltokenRes?.data?.token?.token;
-		const cookieToken = cookieRes?.data?.cookie_token || cookieRes?.data?.token?.token;
-		if (!ltoken || !cookieToken) {
-			e.reply(`账号:${accountId}，Token 交换失败：${ltokenRes?.message || cookieRes?.message || 'Ltoken/Cookie Token 返回不完整'}`);
+		if (!stokenValue) {
+			e.reply(`账号:${accountId} 缺少 Stoken，无法刷新 CK。`);
 			continue;
 		}
 
-		const updates = {};
-		for (const key of group.keys) {
-			stoken[key].ltoken = ltoken;
-			updates[key] = stoken[key];
+		let ltoken = '';
+		let cookieToken = '';
+		let newCookie = '';
+		let serverType = useGenshinExchange ? (genshinRecord?.type || record.type || '') : 'mys';
+
+		if (useGenshinExchange) {
+			if (!GenshinMysApi?.exchangeStoken) {
+				e.reply(`账号:${accountId}，无法调用 Genshin 国际服 Stoken 交换能力，请检查 Genshin 插件。`);
+				continue;
+			}
+			const fallbackRoles = group.keys.map(key => {
+				const role = stoken[key] || {};
+				return {
+					uid: String(role.uid || key),
+					region: role.region || '',
+					region_name: role.region_name || '',
+					game_biz: role.game_biz || '',
+					legacyType: role.legacyType || role.type || ''
+				};
+			});
+			const roleRecords = genshinRecord?.roles?.length
+				? genshinRecord.roles
+				: (sourceRecord.roles?.length ? sourceRecord.roles : fallbackRoles);
+			const exchangeRecord = {
+				...sourceRecord,
+				stuid: String(accountId),
+				stoken: stokenValue,
+				mid,
+				sk: `stuid=${accountId};stoken=${stokenValue};mid=${mid};${sourceRecord.ltoken ? `ltoken=${sourceRecord.ltoken};` : ''}`,
+				roles: roleRecords
+			};
+			const exchange = await GenshinMysApi.exchangeStoken(exchangeRecord, roleRecords);
+			if (!exchange?.ok) {
+				e.reply(`账号:${accountId}，${exchange?.reason || '国际服 Stoken 交换失败'}`);
+				continue;
+			}
+			ltoken = exchange.ltoken;
+			cookieToken = exchange.cookieToken;
+			newCookie = exchange.ck;
+			serverType = exchange.serverType || serverType;
+		} else {
+			// 国服沿用 Xiaoyao 原有 Passport type=2 / type=4 交换流程。
+			const cookies = `uid=${accountId}&stoken=${stokenValue}&mid=${mid}`;
+			const data = { cookies, isOs: false };
+			const [ltokenRes, cookieRes] = await Promise.all([
+				user.getData("getLtoken", { cookies }, false),
+				user.getData("bbsGetCookie", data, false)
+			]);
+			ltoken = ltokenRes?.data?.ltoken || ltokenRes?.data?.token?.token;
+			cookieToken = cookieRes?.data?.cookie_token || cookieRes?.data?.token?.token;
+			if (!ltoken || !cookieToken) {
+				e.reply(`账号:${accountId}，Token 交换失败：${ltokenRes?.message || cookieRes?.message || 'Ltoken/Cookie Token 返回不完整'}`);
+				continue;
+			}
+			newCookie = utils.buildV2Cookie({ ltuid: accountId, ltoken, cookieToken, mid });
 		}
-		await gsCfg.saveBingStoken(e.user_id, updates);
-		const newCookie = utils.buildV2Cookie({ ltuid: record.stuid, ltoken, cookieToken, mid });
+
+		if (!ltoken || !cookieToken || !newCookie) {
+			e.reply(`账号:${accountId}，Token 交换结果不完整，未保存 CK。`);
+			continue;
+		}
+
+		// 本地 Xiaoyao 账号继续沿用原有保存/同步逻辑。
+		// Genshin-only 账号及国际服只更新 Genshin Stoken Ltoken，避免把 Xiaoyao YAML 整体复制回去覆盖 Genshin 独有记录。
+		if (group.keys.length > 0) {
+			const updates = {};
+			for (const key of group.keys) {
+				stoken[key].ltoken = ltoken;
+				updates[key] = stoken[key];
+			}
+			if (useGenshinExchange) {
+				fs.writeFileSync(`${YamlDataUrl}/${e.user_id}.yaml`, YAML.stringify(stoken), 'utf8');
+			} else {
+				await gsCfg.saveBingStoken(e.user_id, updates);
+			}
+		}
+		if ((useGenshinExchange || group.keys.length === 0) && GenshinCfg?.updateSkLtoken) {
+			GenshinCfg.updateSkLtoken(accountId, ltoken);
+		}
+
 		if (isGet) {
 			sendMsg.push(`账号:${accountId}`, newCookie);
 		} else {
@@ -535,7 +641,21 @@ export async function updCookie(e) {
 			e.ck = newCookie;
 			e.msg = newCookie;
 			e.raw_message = newCookie;
-			await (new userck(e)).bing();
+			const saved = await (new userck(e)).bing();
+			if (saved && GenshinMysApi?.ckRefreshCache) {
+				GenshinMysApi.ckRefreshCache.set(String(accountId), {
+					at: Date.now(),
+					ret: {
+						ok: true,
+						ck: newCookie,
+						ltuid: String(accountId),
+						qq: e.user_id,
+						ltoken,
+						serverType
+					}
+				});
+				GenshinMysApi.skScanCache = null;
+			}
 		}
 	}
 	await utils.replyMake(e, sendMsg, 0);

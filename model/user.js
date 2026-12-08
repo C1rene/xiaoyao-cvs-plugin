@@ -98,7 +98,8 @@ export default class user {
             nap_cn: "绝区零",
             bh3_cn: "崩坏3",
             bh2_cn: "崩坏2",
-            nxx_cn: "未定事件簿"
+            nxx_cn: "未定事件簿",
+            hyg_cn: "星布谷地"
         };
 
         for (const [key, record] of Object.entries(records || {})) {
@@ -293,6 +294,7 @@ export default class user {
                 { biz: 'nap_cn', name: '绝区零' },
                 { biz: 'bh2_cn', name: '崩坏2' },
                 { biz: 'nxx_cn', name: '未定事件簿' },
+                { biz: 'hyg_cn', name: '星布谷地' },
             ];
             const roleMap = new Map();
             const queryErrors = [];

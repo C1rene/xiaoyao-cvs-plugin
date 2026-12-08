@@ -10,6 +10,7 @@ import gsCfg from '../gsCfg.js'
 import fetch from "node-fetch"
 import mys from "./mysTool.js"
 import crypto from "crypto";
+const LIFECYCLE_ID = crypto.randomBytes(5).toString("hex");
 const _path = process.cwd();
 const yamlDataUrl = `${_path}/plugins/xiaoyao-cvs-plugin/data/yaml`;
 let HttpsProxyAgent = ''
@@ -432,14 +433,16 @@ export default class miHoYoApi {
 					'x-rpc-device_name': this.deviceName,
 					'x-rpc-device_model': this.deviceProfile?.deviceModel || this.deviceName,
 					'x-rpc-app_id': 'bll8iq97cem8',
-					'x-rpc-app_version': mys.APP_VERSION,
+					'x-rpc-app_version': mys.mhyVersion,
 					'x-rpc-client_type': '2',
 					'x-rpc-game_biz': 'bbs_cn',
 					'x-rpc-sys_version': this.deviceProfile?.androidVersion || '13',
 					'Content-Type': 'application/json',
 					'DS': this.getDs2('', body, mys.passSalt),
-					'x-rpc-sdk_version': '1.3.1.2',
-					'User-Agent': 'okhttp/4.8.0',
+					'x-rpc-sdk_version': mys.passVersion,
+					'x-rpc-account_version': mys.passVersion,
+					'x-rpc-lifecycle_id': LIFECYCLE_ID,
+					'User-Agent': 'okhttp/4.9.3',
 					'Accept-Encoding': 'gzip, deflate, br'
 				}
 				break;
