@@ -388,33 +388,55 @@ export default class user {
 
     async delSytk(path = yamlDataUrl, e) {
         await this.getCookie(e);
-        let file = `${path}/${e.user_id}.yaml`
-        fs.exists(file, (exists) => {
-            if (!exists) {
-                return true;
-            }
-            let ck = fs.readFileSync(file, 'utf-8')
-            ck = YAML.parse(ck)
-            if (ck) {
-                if (!ck[e.uid]) {
-                    return true;
-                }
-                let sk = ck[e.uid]
-                lodash.forEach(ck, (v, i) => {
-                    if (sk?.stoken === v?.stoken) {
-                        delete ck[i];
-                    }
-                })
-                if (Object.keys(ck).length === 0) {
-                    fs.unlinkSync(file);
-                } else {
-                    ck = YAML.stringify(ck)
-                    fs.writeFileSync(file, ck, 'utf8')
-                }
-            }
-            e.reply('已删除stoken')
+        const file = `${path}/${e.user_id}.yaml`;
+        if (!fs.existsSync(file)) return true;
+
+        let records;
+        try {
+            records = YAML.parse(fs.readFileSync(file, 'utf-8')) || {};
+        } catch (error) {
+            logger.error(`[SK删除] 读取 QQ ${e.user_id} 的 Stoken 文件失败：${error?.message || error}`);
+            e.reply('Stoken 数据读取失败，未执行删除。');
             return true;
-        })
+        }
+        if (!records || typeof records !== 'object' || Array.isArray(records)) {
+            e.reply('Stoken 数据格式异常，未执行删除。');
+            return true;
+        }
+
+        const targetKey = String(e.uid || '');
+        const target = records[targetKey];
+        if (!target) return true;
+
+        const beforeLtuids = gsCfg.getLtuids(records);
+        const targetStoken = String(target?.stoken || '').trim();
+        // Preserve the existing behavior of removing duplicate game-UID rows
+        // that share the same Stoken. If the selected row has no Stoken field,
+        // remove only that row rather than accidentally deleting every empty row.
+        const keysToDelete = targetStoken
+            ? Object.entries(records)
+                .filter(([, item]) => String(item?.stoken || '').trim() === targetStoken)
+                .map(([key]) => key)
+            : [targetKey];
+
+        for (const key of keysToDelete) delete records[key];
+        if (!keysToDelete.length) return true;
+
+        const afterLtuids = gsCfg.getLtuids(records);
+        if (Object.keys(records).length === 0) {
+            fs.unlinkSync(file);
+        } else {
+            fs.writeFileSync(file, YAML.stringify(records), 'utf8');
+        }
+
+        // Keep Genshin's YAML mirror in sync before publishing the binding event.
+        // If this QQ has no remaining Xiaoyao records, syncGenshinStoken removes
+        // the corresponding Genshin YAML file as well.
+        gsCfg.syncGenshinStoken(e.user_id, file);
+        gsCfg.notifyLtuidsChanged(e.user_id, beforeLtuids, afterLtuids, 'xiaoyao.delSytk');
+
+        e.reply('已删除stoken');
+        return true;
     }
 
     getDataList(name) {

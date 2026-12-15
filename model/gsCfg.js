@@ -4,6 +4,7 @@ import {
 	promisify
 } from 'node:util'
 import lodash from 'lodash'
+import { emitLtuidBindingChanged } from './accountBindingEventBridge.js'
 const plugin = "xiaoyao-cvs-plugin"
 /**
  * 配置文件
@@ -34,6 +35,25 @@ class GsCfg {
 	async getMasterQQ() {
 		const config = (await import(`file://${_path}/lib/config/config.js`)).default
 		return config.masterQQ[0]
+	}
+	getLtuids(data = {}) {
+		const result = new Set()
+		for (const [key, item] of Object.entries(data || {})) {
+			const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
+			const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
+			const rawStuid = raw.match(/(?:^|;\s*)(?:stuid|ltuid|ltuid_v2)=([^;]+)/)?.[1] || ''
+			const stuid = item?.stuid || nested.stuid || rawStuid
+			if (stuid && /^\d{4,12}$/.test(String(stuid))) result.add(String(stuid))
+		}
+		return result
+	}
+	/** 仅当 QQ 与 ltuid 的绑定集合真实变化时发出事件。 */
+	notifyLtuidsChanged(userId, before, after, source = 'xiaoyao') {
+		const oldSet = before instanceof Set ? before : this.getLtuids(before)
+		const newSet = after instanceof Set ? after : this.getLtuids(after)
+		const addedLtuids = [...newSet].filter(value => !oldSet.has(value))
+		const removedLtuids = [...oldSet].filter(value => !newSet.has(value))
+		return emitLtuidBindingChanged({ userId, addedLtuids, removedLtuids, source })
 	}
 	/** 读取用户绑定的ck */
 	async getBingCk() {
@@ -178,15 +198,11 @@ class GsCfg {
 		}
 	}
 	saveBingStoken(userId, data) {
-		// 确保目录存在，并同步合并，避免首次扫码 ENOENT 和多 UID 写入互相覆盖。
+		// 绑定变化钩子只比较 stuid/ltuid 集合，不比较 Stoken、Ltoken、MID、
+		// CK 或其他字段。刷新 CK / 自动刷新 CK 即使回写 Ltoken，也不会触发事件。
 		const dir = `./plugins/${plugin}/data/yaml`;
 		const file = `${dir}/${userId}.yaml`;
 		fs.mkdirSync(dir, { recursive: true });
-		if (lodash.isEmpty(data)) {
-			if (fs.existsSync(file)) fs.unlinkSync(file);
-			this.syncGenshinStoken(userId, file);
-			return true;
-		}
 		let current = {};
 		if (fs.existsSync(file)) {
 			try { current = YAML.parse(fs.readFileSync(file, 'utf8')) || {}; }
@@ -197,10 +213,18 @@ class GsCfg {
 			const legacy = current;
 			current = { [String(legacy.uid)]: legacy };
 		}
+		const beforeLtuids = this.getLtuids(current);
+		if (lodash.isEmpty(data)) {
+			if (fs.existsSync(file)) fs.unlinkSync(file);
+			this.syncGenshinStoken(userId, file);
+			this.notifyLtuidsChanged(userId, beforeLtuids, new Set(), 'xiaoyao.saveBingStoken');
+			return true;
+		}
 		const incoming = data?.uid && data?.stoken ? { [String(data.uid)]: data } : data;
-		current = { ...current, ...incoming };
-		fs.writeFileSync(file, YAML.stringify(current), 'utf8');
+		const merged = { ...current, ...incoming };
+		fs.writeFileSync(file, YAML.stringify(merged), 'utf8');
 		this.syncGenshinStoken(userId, file);
+		this.notifyLtuidsChanged(userId, beforeLtuids, this.getLtuids(merged), 'xiaoyao.saveBingStoken');
 		return true;
 	}
 
