@@ -15,7 +15,7 @@ export const rule = {
 		describe: "已绑定账号信息查询"
 	},
 	gclog: {
-		reg: "^#*(更新|获取|导出)抽卡记录$",
+		reg: "^#*(?:(?:刷新|更新)抽卡(?:链接|记录)?|(?:获取|导出)抽卡记录)$",
 		describe: "更新抽卡记录"
 	},
 	gcPaylog: {
@@ -333,8 +333,48 @@ async function getSrPayAuthKey(e, user, srData = {}) {
 	return authkeyrow.data["authkey"];
 }
 
+// 原神抽卡记录：按米游社账号互斥，与 QQ 号和游戏 UID 无关。
+const activeGclogLtuids = new Set()
+
+async function getGclogLtuids(e, user) {
+	const { cookie } = await user.getCookie(e)
+	const record = user.getStoken(e.user_id)
+	const ltuids = new Set()
+	function add(value) {
+		const id = String(value ?? '').trim()
+		if (/^\d+$/.test(id)) ltuids.add(id)
+	}
+	// 兼容当前选中的账号记录与已有绑定的账号标识。
+	add(record?.stuid || record?.ltuid || record?.ltuid_v2)
+	if (typeof cookie === 'string' && cookie) {
+		const map = await utils.getCookieMap(cookie)
+		add(map.get('ltuid_v2') || map.get('account_id_v2') || map.get('ltuid') || map.get('account_id'))
+	}
+	return [...ltuids]
+}
+
 export async function gclog(e) {
-	let user = new User(e);
+	const user = new User(e)
+	const ltuids = await getGclogLtuids(e, user)
+	if (!ltuids.length) {
+		await e.reply("未找到绑定的米游社账号，请先绑定账号")
+		return true
+	}
+
+	if (ltuids.some(ltuid => activeGclogLtuids.has(ltuid))) {
+		await e.reply("前置更新进行中，请勿重复触发")
+		return true
+	}
+
+	for (const ltuid of ltuids) activeGclogLtuids.add(ltuid)
+	try {
+		return await runGclog(e, user)
+	} finally {
+		for (const ltuid of ltuids) activeGclogLtuids.delete(ltuid)
+	}
+}
+
+async function runGclog(e, user) {
 	await user.cookie(e)
 	let redis_Data = await redis.get(`xiaoyao:gclog:${e.user_id}`);
 	if (redis_Data) {
