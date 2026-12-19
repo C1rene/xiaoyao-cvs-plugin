@@ -1,5 +1,3 @@
-import path from 'path'
-import lodash from 'lodash'
 import {
 	Cfg
 } from "./components/index.js";
@@ -25,46 +23,61 @@ export function supportGuoba() {
       icon: 'mdi:stove',
       // 图标颜色，例：#FF0000 或 rgb(255, 0, 0)
       iconColor: '#6bb9dd',
-      // 如果想要显示成图片，也可以填写图标路径（绝对路径）
-      // iconPath: path.join(_paths.pluginRoot, 'resources/images/icon.png'),
     },
     // 配置项信息
     configInfo: {
       // 配置项 schemas
       schemas: [
-		{
-		  field: 'sys.Atlas',
-		  label: '图鉴匹配',
-		  bottomHelpMessage: '是否指定图鉴结尾匹配数据',
-		  component: 'Switch',
-		},
-		{
-		  field: 'Atlas.all',
-		  label: '图鉴目录',
-		  bottomHelpMessage: '是否使用插件的图鉴数据',
-		  component: 'Switch',
-		},
-		{
-		    field: 'sys.help',
-		    label: '默认帮助',
-		    bottomHelpMessage: '使用图鉴插件帮助为默认帮助',
-		    component: 'Switch',
-		},
+        { component: 'SOFT_GROUP_BEGIN', label: '图鉴设置' },
+        {
+          field: 'sys.Atlas', label: '图鉴匹配查询', component: 'Switch',
+          bottomHelpMessage: '开启后需带“图鉴”后缀。关闭后可直接使用 # 加名称查询。'
+        },
+        {
+          field: 'sr.Search', label: '星铁图鉴查询', component: 'Switch',
+          bottomHelpMessage: '启用星铁角色和光锥图鉴。'
+        },
+        {
+          field: 'sr.Atlas', label: '星铁图鉴匹配查询', component: 'Switch',
+          bottomHelpMessage: '开启后需带“图鉴”后缀。关闭后可用 *昔涟 等简写。'
+        },
+        {
+          field: 'Atlas.all', label: '图鉴目录开关', component: 'Switch',
+          bottomHelpMessage: '控制原神图鉴查询及目录。'
+        },
+        { component: 'SOFT_GROUP_BEGIN', label: '系统设置' },
+        {
+          field: 'ck.sk', label: '拦截绑定ck自动获取stoken', component: 'Switch',
+          bottomHelpMessage: '与 #图鉴设置获取sk 共用开关。'
+        },
+        {
+          field: 'mhy.qrcode', label: '扫码绑定', component: 'Select',
+          componentProps: {
+            allowClear: false,
+            options: [
+              { label: '0 · 不限制', value: 0 },
+              { label: '1 · 仅限群聊', value: 1 },
+              { label: '2 · 仅限私聊', value: 2 },
+              { label: '3 · 禁用', value: 3 }
+            ]
+          }
+        },
+        {
+          field: 'sys.help', label: '图鉴作为默认帮助', component: 'Switch',
+          bottomHelpMessage: '关闭后仍可使用 #图鉴帮助。'
+        }
       ],
-      // 获取配置数据方法（用于前端填充显示数据）
       getConfigData() {
         return Cfg.merged()
       },
-      // 设置配置的方法（前端点确定后调用的方法）
-      setConfigData(data, {Result}) {
-		
-		for (let [keyPath, value] of Object.entries(data)) {
-		   Cfg.set(keyPath,value)
-		}
-		
-     
-        return Result.ok({}, '保存成功~')
-      },
+      setConfigData(data, { Result }) {
+        try {
+          Cfg.setMany(data)
+          return Result.ok({}, '保存成功~')
+        } catch (error) {
+          return Result.error('保存失败，' + error.message)
+        }
+      }
     },
   }
 }

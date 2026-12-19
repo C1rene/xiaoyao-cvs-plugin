@@ -5,11 +5,24 @@ import lodash from 'lodash'
 import utils from '../model/mys/utils.js';
 import gsCfg from './gsCfg.js';
 import mysConfig from './mys/mysTool.js';
-import { Data } from "../components/index.js";
 
 const _path = process.cwd();
 const plugin = "xiaoyao-cvs-plugin"
 const yamlDataUrl = `${_path}/plugins/xiaoyao-cvs-plugin/data/yaml`;
+
+// 标准名称和别名直接指向同一份米游社板块信息。
+const boardAliases = {
+    honkai3rd: ['bh3', '崩崩崩'],
+    honkai2: ['bh2', '崩崩'],
+    tears: ['事件簿', '未定'],
+    honkaisr: ['sr', '星铁', '穹轨'],
+    zzz: ['zzz']
+};
+const boardsByName = new Map();
+for (const [key, board] of Object.entries(mysConfig.boards)) {
+    boardsByName.set(board.name, board);
+    for (const alias of boardAliases[key] || []) boardsByName.set(alias, board);
+}
 
 /**
  * 根据角色所属业务及服务器信息判断 SK 的服别。
@@ -74,7 +87,6 @@ export default class user {
     constructor(e) {
         this.e = e;
         this.stokenPath = `./plugins/${plugin}/data/yaml/`
-        this.ForumData = Data.readJSON(`${_path}/plugins/xiaoyao-cvs-plugin/defSet/json`, "mys")
     }
 
     async getData(type, data = {}, isck = true) {
@@ -135,8 +147,7 @@ export default class user {
     }
 
     async docHelp() {
-        const config = gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/config/`, "config");
-        return config.cookiesDoc;
+        return "发送【#扫码登录】，使用米游社或扫码器扫码登录即可";
     }
 
     async cookie(e) {
@@ -145,7 +156,6 @@ export default class user {
             uid,
             skuid
         } = await this.getCookie(e);
-        let cookiesDoc = await this.getcookiesDoc();
         if (!cookie) {
             return false;
         }
@@ -162,10 +172,6 @@ export default class user {
             return false;
         }
         return true;
-    }
-
-    async getcookiesDoc() {
-        return await gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/config/`, "config").cookiesDoc
     }
 
     async getCookie(e) {
@@ -440,12 +446,7 @@ export default class user {
     }
 
     getDataList(name) {
-        // mys.json 只保存游戏名称和别名，不包含接口所需的 biz/osbiz；
-        // 真正的接口业务标识来自 mysTool.boards，不能直接把 mys.json 项传给 userGameInfo。
-        const aliases = (this.ForumData || []).find(item =>
-            item?.name === name || item?.otherName?.includes(name)
-        );
-        const board = Object.values(mysConfig.boards || {}).find(item => item?.name === (aliases?.name || name));
+        const board = boardsByName.get(name);
         return board ? [board] : [];
     }
 }

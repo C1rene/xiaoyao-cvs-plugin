@@ -1,58 +1,32 @@
-import { Cfg } from "./index.js";
-import { currentVersion, yunzaiVersion } from "./Changelog.js";
-export const render = async function (path, params, cfg) {
-  let paths = path.split("/");
-  let { render, e } = cfg;
-  let _layout_path = process.cwd() + "/plugins/xiaoyao-cvs-plugin/resources/";
-  let layout_path= process.cwd() + "/plugins/xiaoyao-cvs-plugin/resources/common/layout/";
-  if(paths.length>2){
-      paths[0] = `${paths[0]}/${paths[1]}`
-      paths[1] = `${paths[2]}`
-  }
-  let base64 = await render(paths[0], paths[1], {
+import { Cfg } from './index.js'
+import { currentVersion, yunzaiVersion } from './Changelog.js'
+
+const resources = process.cwd() + '/plugins/xiaoyao-cvs-plugin/resources/'
+const copyright = `Created By Yunzai-Bot<span class="version">${yunzaiVersion}</span> & xiaoyao-cvs-Plugin<span class="version">${currentVersion}</span>`
+
+async function renderPage(app, tpl, params, cfg, root, layout, format) {
+  const image = await cfg.render(app, tpl, {
     ...params,
-    _layout_path,
-	 _tpl_path: process.cwd() + '/plugins/xiaoyao-cvs-plugin/resources/common/tpl/',
-    defaultLayout: layout_path + "default.html",
-    elemLayout: layout_path + "elem.html",
-    sys: {
-      scale: Cfg.scale(cfg.scale || 1),
-      copyright: `Created By Yunzai-Bot<span class="version">${yunzaiVersion}</span> &  xiaoyao-cvs-Plugin<span class="version">${currentVersion}</span>`
-    }
-  },"png");
- let ret = true
-  if (base64) {
-    ret = await e.reply(base64)
-  }
-  return cfg.retMsgId ? ret : true
+    _layout_path: root,
+    _tpl_path: resources + 'common/tpl/',
+    defaultLayout: layout + 'default.html',
+    elemLayout: layout + 'elem.html',
+    sys: { scale: Cfg.scale(cfg.scale || 1), copyright }
+  }, format)
+  const reply = image ? await cfg.e.reply(image) : true
+  return cfg.retMsgId ? reply : true
 }
 
-export const render_path = async function (path, params, cfg,path_) {
-  let paths = path.split("/");
-  let { render, e } = cfg;
-  let _layout_path = process.cwd() + path_;
-  let base64 = await render(paths[0], paths[1], {
-    ...params,
-    _layout_path,
-	_tpl_path: process.cwd() + '/plugins/xiaoyao-cvs-plugin/resources/common/tpl/',
-    defaultLayout: _layout_path + "default.html",
-    elemLayout: _layout_path + "elem.html",
-    sys: {
-      scale: Cfg.scale(cfg.scale || 1),
-      copyright: `Created By Yunzai-Bot<span class="version">${yunzaiVersion}</span> & xiaoyao-cvs-Plugin<span class="version">${currentVersion}</span>`
-    }
-  });
- let ret = true
-  if (base64) {
-    ret = await e.reply(base64)
-  }
-  return cfg.retMsgId ? ret : true
+export function render(path, params, cfg) {
+  const parts = path.split('/')
+  const tpl = parts.pop()
+  return renderPage(parts.join('/'), tpl, params, cfg, resources, resources + 'common/layout/', 'png')
 }
 
+export function render_path(path, params, cfg, layoutPath) {
+  const [app, tpl] = path.split('/')
+  const layout = process.cwd() + layoutPath
+  return renderPage(app, tpl, params, cfg, layout, layout, 'jpeg')
+}
 
-
-export default {
-  render,render_path,
-  cfg: Cfg.get,
-  isDisable: Cfg.isDisable
-};
+export default { render, render_path, cfg: Cfg.get, isDisable: Cfg.isDisable }

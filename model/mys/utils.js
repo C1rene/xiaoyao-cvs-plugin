@@ -8,11 +8,6 @@ export async function sleepAsync(sleepms) {
 	});
 }
 
-
-export async function randomSleepAsync(end) {
-	let sleep = 4 * 1000 + _.random((end || 5) * 1000);
-	await sleepAsync(sleep);
-}
 export function randomString(length, os = false) {
 	let randomStr = '';
 	for (let i = 0; i < length; i++) {
@@ -104,31 +99,14 @@ export async function getCookieMap(cookie) {
 	}
 	return cookieMap || {};
 }
-/**
- * 
- * @param {e} e 
- * @param {撤回的消息id} r 
- * @param {多久撤回(秒)} times 
- */
-export function recallMsg(e,r,times){
-	setTimeout(()=>{
-		if(e?.group?.recallMsg&&r?.message_id){
-			e?.group?.recallMsg(r?.message_id)
-		}else if(e?.friend?.recallMsg&&r?.message_id){
-			e?.friend?.recallMsg(r?.message_id)
-		}
-	},1000 * times)
-}
-
 
 export default {
 	sleepAsync,redisDel,
 	getServer,
-	randomSleepAsync,
 	replyMake,
 	randomString,
 	redisGet,
-	redisSet,recallMsg,
+	redisSet,
 	getCookieMap,
 	buildV2Cookie
 }

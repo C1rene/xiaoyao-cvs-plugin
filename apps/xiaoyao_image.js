@@ -2,6 +2,7 @@ import fs from "fs";
 import {
 	Cfg
 } from "../components/index.js";
+import { createAtlasCache } from '../components/AtlasCache.js'
 import gsCfg from '../model/gsCfg.js'
 import utils from "../model/mys/utils.js";
 const _path = process.cwd();
@@ -10,6 +11,37 @@ const list = ["wuqi_tujian", "shiwu_tujian", "yuanmo_tujian", "mijin_tujian", "s
 const reglist = ["(#|专武|武器|图鉴)", "(#|食物|特殊料理|特色|料理|食材|图鉴)", "(#|原魔|怪物|图鉴|信息)", "(#|秘境|信息|图鉴)", "(#|圣遗物|图鉴)",
 	"(#|图鉴|道具)"
 ]
+const directFolders = [...list, 'juese_tujian']
+const patterns = reglist.map(pattern => new RegExp(pattern, 'g'))
+const aliasPath = `${_path}/plugins/xiaoyao-cvs-plugin/resources/Atlas_alias/`
+const cached = createAtlasCache()
+
+function aliases(file) {
+	return cached(aliasPath + file + '.yaml', () => {
+		const rows = gsCfg.getfileYaml(aliasPath, file)
+		const index = new Map()
+		// 保留原表的匹配顺序，遇到重名沿用第一个结果。
+		const add = (name, value) => {
+			if (!index.has(name)) index.set(name, value)
+		}
+		for (const [title, values] of Object.entries(rows)) {
+			if (file === 'Atlas_list') {
+				for (const key of title.split('|')) add(key, values)
+				continue
+			}
+			for (const value of values) {
+				add(title, title)
+				if (typeof value !== 'object') add(String(value), title)
+				else for (const [item, names] of Object.entries(value || {})) {
+					add(item, item)
+					for (const name of names || []) add(name, item)
+				}
+			}
+		}
+		return index
+	})
+}
+
 let pathPlus = `${_path}/plugins/xiaoyao-cvs-plugin/resources/xiaoyao-plus/`
 export async function AtlasAlias(e) {
 	if (!Cfg.get("Atlas.all")) {
@@ -33,12 +65,7 @@ async function getBasicEvent(e) {
 	if (!/原牌|七圣召唤|七圣|动态|幻影/.test(e.msg)) return false; //为了避免抢夺其他指令
 	let msg = e.msg.replace(/#|＃|信息|图鉴|原牌|七圣召唤|七圣|动态|幻影/g, "");
 	let name, type;
-	let list = gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/resources/Atlas_alias/`, 'Basic_Event')
-	name = info_img(e, list, msg)
-	if(!name){
-		list=gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/resources/Atlas_alias/`, 'wuqi_tujian')
-		name = info_img(e, list, msg)
-	}
+	name = aliases('Basic_Event').get(msg) || aliases('wuqi_tujian').get(msg)
 	type = `basicInfo_tujian/event`
 	send_Msg(e, type, name)
 	return true;
@@ -99,8 +126,7 @@ export async function roleInfo(e) {
 	}
 	if (/原牌|七圣/.test(e.msg)) {
 		if (!name) {
-			let list = gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/resources/Atlas_alias/`, 'yuanmo_tujian')
-			name = info_img(e, list, msg)
+			name = aliases('yuanmo_tujian').get(msg)
 		}
 		type = `basicInfo_tujian/role/${name}`
 	}
@@ -110,12 +136,11 @@ export async function roleInfo(e) {
 }
 
 const filePath = async function (e) {
-	let data = list;
-	data.push("juese_tujian")
+	const data = directFolders
 	for (let [index, val] of data.entries()) {
 		let msg = e.msg;
 		if (index != data.length - 1) {
-			msg = e.msg.replace(new RegExp(reglist[index], "g"), "");
+			msg = e.msg.replace(patterns[index], "");
 		} else {
 			msg = e.msg.replace(/#|＃|信息|图鉴|命座|天赋/g, "");
 		}
@@ -131,10 +156,8 @@ const send_Msg = async function (e, type, name) {
 	let path;
 	if (type == "all") {
 		for (let [index, val] of list.entries()) {
-			name = e.msg.replace(new RegExp(reglist[index], "g"), "");
-			if (val.includes('juese_tujian')) continue;
-			let new_name = info_img(e, gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/resources/Atlas_alias/`,
-				val), name)
+			name = e.msg.replace(patterns[index], "");
+			let new_name = aliases(val).get(name)
 			if (new_name) {
 				name = new_name
 				type = val;
@@ -158,33 +181,9 @@ const send_Msg = async function (e, type, name) {
 	return true;
 }
 export async function Atlas_list(e) {
-	let list = gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/resources/Atlas_alias/`, 'Atlas_list')
-	let name = e.msg.replace(/#|井/g, "")
-	for (let i in list) {
-		let title = i.split("|");
-		for (let j = 0; j < title.length; j++) {
-			if (title[j] == name) {
-				await utils.replyMake(e, [`当前选择【${name}】`, "请选择:\n" + list[i].join("\n")], 0)
-				return true;
-			}
-		}
-	}
-	return false;
-}
-
-const info_img = function (e, list, name) {
-	for (let i in list) {
-		for (let val of list[i]) {
-			if (val == name || i == name) {
-				return i;
-			}
-			if(typeof val!="string"){
-				for (const item of Object.keys(val)) {
-					if(val[item].includes(name)||item==name){
-						return item;
-					}
-				}
-			}
-		}
-	}
+	const name = e.msg.replace(/#|井/g, "")
+	const items = aliases('Atlas_list').get(name)
+	if (!items) return false
+	await utils.replyMake(e, [`当前选择【${name}】`, "请选择:\n" + items.join("\n")], 0)
+	return true
 }

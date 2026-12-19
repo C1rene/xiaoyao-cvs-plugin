@@ -8,6 +8,14 @@ import {
 } from "../components/Changelog.js";
 import Common from "../components/Common.js";
 import fs from "fs"
+import { pathToFileURL } from 'node:url'
+
+function loadHelp(name) {
+	const file = helpPath + '/' + name
+	const url = pathToFileURL(file)
+	url.searchParams.set('version', String(fs.statSync(file).mtimeMs))
+	return import(url.href)
+}
 const _path = process.cwd();
 
 const helpPath = `${_path}/plugins/xiaoyao-cvs-plugin/resources/help`;
@@ -18,31 +26,12 @@ export async function help(e, {
 	if (!/图鉴/.test(e.msg) && !Cfg.get("sys.help", false)) {
 		return false;
 	}
-	let custom = {},
-		help = {};
-	if (fs.existsSync(`${helpPath}/help-cfg.js`)) {
-		help = await import(`file://${helpPath}/help-cfg.js?version=${new Date().getTime()}`);
-	} else if (fs.existsSync(`${helpPath}/help-list.js`)) {
-		help = await import(`file://${helpPath}/help-list.js?version=${new Date().getTime()}`);
-	} else {
-		help = await import(`file://${helpPath}/help-cfg_default.js?version=${new Date().getTime()}`);
-	}
-
-	// 兼容一下旧字段
-	if (lodash.isArray(help.helpCfg)) {
-		custom = {
-			helpList: help.helpCfg,
-			helpCfg: {}
-		};
-	} else {
-		custom = help;
-	}
-
-	let def = await import(`file://${helpPath}/help-cfg_default.js?version=${new Date().getTime()}`);
-
-	let helpCfg = lodash.defaults(custom.helpCfg, def.helpCfg);
-	let helpList = custom.helpList || def.helpList;
-
+	const file = ['help-cfg.js', 'help-list.js'].find(name => fs.existsSync(helpPath + '/' + name))
+	const def = await loadHelp('help-cfg_default.js')
+	const help = file ? await loadHelp(file) : def
+	const custom = lodash.isArray(help.helpCfg) ? { helpList: help.helpCfg } : help
+	const helpCfg = lodash.defaults({}, custom.helpCfg, def.helpCfg)
+	const helpList = lodash.cloneDeep(custom.helpList || def.helpList)
 	let helpGroup = [];
 
 	lodash.forEach(helpList, (group) => {

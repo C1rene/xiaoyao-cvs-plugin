@@ -1,0 +1,19 @@
+{
+  "sys": {
+    "Atlas": false,
+    "help": false
+  },
+  "sr": {
+    "Search": true,
+    "Atlas": false
+  },
+  "Atlas": {
+    "all": true
+  },
+  "ck": {
+    "sk": false
+  },
+  "mhy": {
+    "qrcode": 0
+  }
+}

@@ -64,6 +64,9 @@ let rule = {
 		reg: "^#?(图鉴)?(命令|帮助|菜单|help|说明|功能|指令|使用说明)$",
 		describe: "查看插件的功能",
 	},
+	...userRule,
+	...adminRule,
+	...topupLoginRule,
 	AtlasAlias: {
 		reg: "^(#(.*)|.*图鉴)$",
 		describe: "角色、食物、怪物、武器信息图鉴",
@@ -75,10 +78,7 @@ let rule = {
 	getBasicVoide: {
 		reg: '#?(动态|幻影)',
 		describe: "动态",
-	},
-	...userRule,
-	...adminRule,
-	...topupLoginRule
+	}
 };
 
 lodash.forEach(rule, (r) => {

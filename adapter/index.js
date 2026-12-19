@@ -3,6 +3,14 @@ import * as Atlas from '../apps/index.js'
 import { render } from './render.js'
 import { checkAuth, getMysApi } from './mys.js'
 
+const routes = Object.entries(Atlas.rule).map(([fn, rule]) => [fn, new RegExp(rule.reg)])
+// 星铁前缀先匹配星铁图鉴，未命中时仍允许原神图鉴接手。
+const srRoutes = routes.slice()
+const gsIndex = routes.findIndex(([fn]) => fn === 'AtlasAlias')
+const srIndex = routes.findIndex(([fn]) => fn === 'srAtlasAlias')
+srRoutes[gsIndex] = routes[srIndex]
+srRoutes[srIndex] = routes[gsIndex]
+
 export class atlas extends plugin {
   constructor (e) {
     let rule = {
@@ -37,9 +45,9 @@ export class atlas extends plugin {
       return await getMysApi(e, cfg)
     }
     msg = msg.replace(/#|＃/, '#').trim()
-    for (let fn in Atlas.rule) {
-      let cfg = Atlas.rule[fn]
-      if (Atlas[fn] && new RegExp(cfg.reg).test(msg)) {
+    const rules = /^(?:\*|#(?:星铁|星穹铁道))/.test(msg) ? srRoutes : routes
+    for (const [fn, pattern] of rules) {
+      if (Atlas[fn] && pattern.test(msg)) {
         let ret = await Atlas[fn](e, {
           render
         })

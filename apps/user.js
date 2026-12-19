@@ -82,17 +82,62 @@ export async function userInfo(e, {
 		scale: 1.2
 	})
 }
-let configData = gsCfg.getfileYaml(`${_path}/plugins/xiaoyao-cvs-plugin/config/`, "config");
-export async function gcPaylog(e) {
-	let user = new User(e);
-	await user.cookie(e)
-	let redis_Data = await redis.get(`xiaoyao:gcPaylog:${e.user_id}`);
-	if (redis_Data) {
-		let time = redis_Data * 1 - Math.floor(Date.now() / 1000);
-		e.reply(`请求过快,请${time}秒后重试...`);
-		return true;
+
+// 刷新冷却时间（秒），0 表示不检查也不写入冷却。
+const refreshCooldownSeconds = {
+	gclog: 0,    // 抽卡记录
+	gcPaylog: 0, // 原神充值记录
+	srPaylog: 0  // 星铁充值记录
+}
+
+async function isRefreshCoolingDown(e, type) {
+	if (refreshCooldownSeconds[type] <= 0) return false
+	const until = await redis.get(`xiaoyao:${type}:${e.user_id}`)
+	const remaining = Number(until) - Math.floor(Date.now() / 1000)
+	if (!(remaining > 0)) return false
+	e.reply(`请求过快,请${remaining}秒后重试...`)
+	return true
+}
+
+async function startRefreshCooldown(e, type) {
+	const seconds = refreshCooldownSeconds[type]
+	if (seconds <= 0) return
+	await redis.set(`xiaoyao:${type}:${e.user_id}`, Math.floor(Date.now() / 1000) + seconds, { EX: seconds })
+}
+
+// 两种充值刷新各自按米游社账号互斥，不占用抽卡更新的锁。
+const activeGcPaylogLtuids = new Set()
+const activeSrPaylogLtuids = new Set()
+
+async function withPayRefreshLock(e, active, ltuid, refresh) {
+	const id = String(ltuid ?? '').trim()
+	if (!/^\d+$/.test(id)) {
+		await e.reply("未找到绑定的米游社账号，请先绑定账号")
+		return true
 	}
-	let isGet = /导出|获取/.test(e.msg)
+	if (active.has(id)) {
+		await e.reply("充值记录更新中，请勿重复触发")
+		return true
+	}
+	active.add(id)
+	try {
+		return await refresh()
+	} finally {
+		active.delete(id)
+	}
+}
+
+export async function gcPaylog(e) {
+	const user = new User(e)
+	if (/导出|获取/.test(e.msg)) return runGcPaylog(e, user, true)
+	// 优先使用本次选中的绑定账号，缺失时再取 Cookie 中的账号。
+	const [ltuid] = await getGsLtuids(e, user)
+	return withPayRefreshLock(e, activeGcPaylogLtuids, ltuid, () => runGcPaylog(e, user, false))
+}
+
+async function runGcPaylog(e, user, isGet) {
+	await user.cookie(e)
+	if (await isRefreshCoolingDown(e, 'gcPaylog')) return true
 	if (!e.isPrivate && isGet) {
 		e.reply("请私聊发送")
 		return true;
@@ -112,42 +157,51 @@ export async function gcPaylog(e) {
 	if (isGet) {
 		sendMsg = [...sendMsg, ...[1, `uid:${e.uid}`, e.msg]]
 	} else {
-		let time = (configData.gclogEx || 5) * 60
-		redis.set(`xiaoyao:gcPaylog:${e.user_id}`, Math.floor(Date.now() / 1000) + time, { //数据写入缓存避免重复请求
-			EX: time
-		});
+		await startRefreshCooldown(e, 'gcPaylog')
 		let { payLog } = (await import(`file://${_path}/plugins/genshin/apps/payLog.js`))
 		let pl = new payLog()
 		e.isGroup = false
 		pl.e = e
 		await pl.getAuthKey(e)
-		e._reply(sendMsg[1])
+		await e._reply(sendMsg[1])
 		return true
 	}
 	await utils.replyMake(e, sendMsg, 1)
 	return true;
 }
 export async function srPaylog(e) {
-	let user = new User(e);
+	const user = new User(e)
+	const account = await selectSrPayAccount(e)
+	if (!account) return replyMissingSrRole(e)
+	if (account.ambiguous) return replySelectSrRole(e)
+	if (/导出|获取/.test(e.msg)) return runSrPaylog(e, user, account, true)
+	return withPayRefreshLock(e, activeSrPaylogLtuids, account.tokenData.stuid,
+		() => runSrPaylog(e, user, account, false))
+}
 
-	let srData = await resolveSrPayRole(e, user);
+async function replySelectSrRole(e) {
+	await e.reply("无法确定当前星铁账号，请用【*uid】查看并切换到已绑定的星铁角色后重试")
+	return true
+}
+
+function replyMissingSrRole(e) {
+	e.reply("未找到已绑定的星穹铁道账号，请确认已绑定stoken且该米游社账号下存在星铁角色")
+	return true
+}
+
+async function runSrPaylog(e, user, account, isGet) {
+	const srData = await resolveSrPayRole(e, user, account)
+	if (srData?.ambiguous) return replySelectSrRole(e)
 	if (!srData) {
-		e.reply("未找到已绑定的星穹铁道账号，请确认已绑定stoken且该米游社账号下存在星铁角色");
-		return true;
+		return replyMissingSrRole(e)
 	}
 
 	await user.cookie(e);
 	e.uid = String(srData.uid);
 	e.region = srData.region || getSrServer(srData.uid);
 
-	let redis_Data = await redis.get(`xiaoyao:srPaylog:${e.user_id}`);
-	if (redis_Data) {
-		let time = redis_Data * 1 - Math.floor(Date.now() / 1000);
-		e.reply(`请求过快,请${time}秒后重试...`);
-		return true;
-	}
+	if (await isRefreshCoolingDown(e, 'srPaylog')) return true
 
-	let isGet = /导出|获取/.test(e.msg);
 	if (!e.isPrivate && isGet) {
 		e.reply("请私聊发送");
 		return true;
@@ -171,17 +225,14 @@ export async function srPaylog(e) {
 	if (isGet) {
 		sendMsg = [...sendMsg, ...[1, `uid:${e.uid}`, e.msg]];
 	} else {
-		let time = (configData.gclogEx || 5) * 60;
-		redis.set(`xiaoyao:srPaylog:${e.user_id}`, Math.floor(Date.now() / 1000) + time, {
-			EX: time
-		});
+		await startRefreshCooldown(e, 'srPaylog')
 
 		let { srPayLog } = (await import(`file://${_path}/plugins/genshin/apps/srPayLog.js`))
 		let pl = new srPayLog()
 		e.isGroup = false
 		pl.e = e
 		await pl.getAuthKey()
-		if (sendMsg[1]) e._reply(sendMsg[1])
+		if (sendMsg[1]) await e._reply(sendMsg[1])
 		return true
 	}
 
@@ -189,7 +240,8 @@ export async function srPaylog(e) {
 	return true;
 }
 
-async function resolveSrPayRole(e, user) {
+// 先确定本次使用的米游社账号，需联网补查星铁角色时也由同一把锁保护。
+async function selectSrPayAccount(e) {
 	let stoken = await gsCfg.getUserStoken(e.user_id);
 	let entries = Object.entries(stoken || {}).map(([key, value]) => ({
 		...(value || {}),
@@ -198,49 +250,47 @@ async function resolveSrPayRole(e, user) {
 
 	if (entries.length === 0) return false;
 
-	// 优先使用绑定记录中的游戏业务标识，不能仅凭 prod_ 判断星铁：
-	// 绝区零与星铁可能使用相同的服务器 region。
-	let srUid = String(e?.user?._games?.sr?.uid || await redis.get(`Yz:starrail:mys:qq-uid:${e.user_id}`) || '');
-	let srData = entries.find(item => {
-		let gameBiz = String(item?.game_biz || '').toLowerCase();
-		let region = String(item?.region || '').toLowerCase();
-		return gameBiz === 'hkrpg_cn' || region === 'hkrpg_cn';
-	});
-
-	// 兼容没有 game_biz 的旧记录：只有明确的星铁 UID 映射才能作为依据。
-	if (!srData && srUid) {
-		srData = entries.find(item => String(item.uid || item._tokenKey) === srUid);
+	// 先取当前选中的星铁 UID。仅在没有当前选择时参考上次成功刷新的缓存。
+	// NoteUser.getUid 在未选中时会自动设置首个角色，不能把它当作用户的选择。
+	const selectedUid = user => user?._games ? user._games.sr?.uid : user?.getUid?.('sr')
+	const current = String(await selectedUid(e.user) || await selectedUid(e.runtime?.user) || '').trim()
+	const last = current ? '' : String(await redis.get(`Yz:starrail:mys:qq-uid:${e.user_id}`) || '')
+	const uidOf = item => String(item.uid || item._tokenKey)
+	const isSr = item => String(item.game_biz || item.region || '').toLowerCase() === 'hkrpg_cn'
+	const roles = entries.filter(isSr)
+	const wanted = current || last
+	// 旧记录仅在 UID 明确相符且未标记为其他游戏时参与匹配。
+	const exact = roles.filter(item => uidOf(item) === wanted)
+	const matches = exact.length ? exact : entries.filter(item => wanted && uidOf(item) === wanted &&
+		!item.game_biz && !item.pendingRoleQuery && (!item.region || /^prod_/i.test(item.region)))
+	if (matches.length > 1) return { ambiguous: true }
+	let srData = matches[0]
+	if (!srData && roles.length) {
+		if (current || roles.length !== 1) return { ambiguous: true }
+		srData = roles[0]
 	}
+	if (srData) return { srData, tokenData: srData }
+
+	// 只有单账号才沿用原有的联网补查，多个账号不能依据文件顺序选择。
+	if (new Set(entries.map(item => String(item.stuid))).size !== 1) return { ambiguous: true }
+	return { srUid: current || last, tokenData: entries[0] }
+}
+
+async function resolveSrPayRole(e, user, { srUid, srData, tokenData }) {
 	if (srData) {
-		let uid = String(srData.uid || srData._tokenKey);
-		return {
-			...srData,
-			uid,
-			_tokenUid: uid
-		};
+		const uid = String(srData.uid || srData._tokenKey)
+		const region = /^hkrpg_cn$/i.test(srData.region) ? getSrServer(uid) : srData.region
+		return { ...srData, uid, region, _tokenUid: uid }
 	}
 
-	let tokenData = entries[0];
-	let tokenUid = String(tokenData.uid || tokenData._tokenKey || '');
-
-	if (srUid) {
-		let sameUid = entries.find(item => String(item.uid || item._tokenKey) === srUid);
-		let source = sameUid || tokenData;
-		return {
-			...source,
-			uid: srUid,
-			region: getSrServer(srUid),
-			_tokenUid: String(source.uid || source._tokenKey || tokenUid)
-		};
-	}
-
+	const tokenUid = String(tokenData.uid || tokenData._tokenKey || '')
 	let oldUid = e.uid;
 	let oldRegion = e.region;
 	let oldCookie = e.cookie;
 	let oldCookies = e.cookies;
 	try {
 		e.uid = tokenUid;
-		e.region = getServer(tokenUid);
+		e.region = utils.getServer(tokenUid);
 
 		let cookies = `uid=${tokenData.stuid}&stoken=${tokenData.stoken}`;
 		if (tokenData?.mid) cookies += `&mid=${tokenData.mid}`;
@@ -259,8 +309,8 @@ async function resolveSrPayRole(e, user) {
 		let roles = roleRes?.data?.list || [];
 		if (roles.length === 0) return false;
 
-		let knownUids = new Set(entries.map(item => String(item.uid || item._tokenKey || '')));
-		let role = roles.find(item => knownUids.has(String(item?.game_uid || ''))) || roles[0];
+		const role = srUid ? roles.find(item => String(item?.game_uid) === srUid) : roles[0]
+		if ((!srUid && roles.length > 1) || (srUid && !role)) return { ambiguous: true }
 		if (!role?.game_uid) return false;
 
 		return {
@@ -312,7 +362,7 @@ async function getSrPayAuthKey(e, user, srData = {}) {
 	let authkeyrow;
 	try {
 		e.uid = tokenUid;
-		e.region = getServer(tokenUid);
+		e.region = utils.getServer(tokenUid);
 		authkeyrow = await user.getData("authKey", {
 			auth_appid: "csc",
 			game_biz: "hkrpg_cn",
@@ -336,7 +386,7 @@ async function getSrPayAuthKey(e, user, srData = {}) {
 // 原神抽卡记录：按米游社账号互斥，与 QQ 号和游戏 UID 无关。
 const activeGclogLtuids = new Set()
 
-async function getGclogLtuids(e, user) {
+async function getGsLtuids(e, user) {
 	const { cookie } = await user.getCookie(e)
 	const record = user.getStoken(e.user_id)
 	const ltuids = new Set()
@@ -355,7 +405,7 @@ async function getGclogLtuids(e, user) {
 
 export async function gclog(e) {
 	const user = new User(e)
-	const ltuids = await getGclogLtuids(e, user)
+	const ltuids = await getGsLtuids(e, user)
 	if (!ltuids.length) {
 		await e.reply("未找到绑定的米游社账号，请先绑定账号")
 		return true
@@ -376,12 +426,7 @@ export async function gclog(e) {
 
 async function runGclog(e, user) {
 	await user.cookie(e)
-	let redis_Data = await redis.get(`xiaoyao:gclog:${e.user_id}`);
-	if (redis_Data) {
-		let time = redis_Data * 1 - Math.floor(Date.now() / 1000);
-		e.reply(`请求过快,请${time}秒后重试...`);
-		return true;
-	}
+	if (await isRefreshCoolingDown(e, 'gclog')) return true
 	let isGet = /导出|获取/.test(e.msg)
 	if (!e.isPrivate && isGet) {
 		e.reply("请私聊发送")
@@ -392,24 +437,30 @@ async function runGclog(e, user) {
 		return true;
 	}
 	let url = `https://public-operation-hk4e.mihoyo.com/gacha_info/api/getGachaLog?authkey_ver=1&sign_type=2&auth_appid=webview_gacha&init_type=301&gacha_id=fecafa7b6560db5f3182222395d88aaa6aaac1bc&timestamp=${Math.floor(Date.now() / 1000)}&lang=zh-cn&device_type=mobile&plat_type=ios&region=${e.region}&authkey=${encodeURIComponent(authkey)}&game_biz=hk4e_cn&gacha_type=301&page=1&size=5&end_id=0`
-	e.msg = url
-	let sendMsg = [];
-	e.reply("抽卡记录获取中请稍等...")
-	e._reply = e.reply;
-	e.reply = (msg) => {
-		sendMsg.push(msg)
-	}
+	await e.reply("抽卡记录获取中请稍等...")
 	if (isGet) {
-		sendMsg = [...sendMsg, ...[1, `uid:${e.uid}`, e.msg]]
+		await utils.replyMake(e, [`uid:${e.uid}`, url], 0)
 	} else {
 		const gclog = (await import(`file://${_path}/plugins/genshin/model/gachaLog.js`)).default
-		await (new gclog(e)).logUrl()
+		const originalMsg = e.msg
+		const originalReply = e.reply
+		const messages = []
+		try {
+			e.msg = url
+			e.reply = msg => {
+				// 只跳过重复的进度提示，校验失败时第一条可能就是错误信息。
+				if (msg === "链接发送成功，数据获取中……") return
+				const text = Array.isArray(msg) ? msg.join('') : msg
+				if (text) messages.push(text)
+			}
+			await (new gclog(e)).logUrl()
+		} finally {
+			e.msg = originalMsg
+			e.reply = originalReply
+		}
+		await e.reply(messages.join('\n') || '未收到抽卡记录更新结果，请稍后重试')
 	}
-	await utils.replyMake(e, sendMsg, 1)
-	let time = (configData.gclogEx || 5) * 60
-	redis.set(`xiaoyao:gclog:${e.user_id}`, Math.floor(Date.now() / 1000) + time, { //数据写入缓存避免重复请求
-		EX: time
-	});
+	await startRefreshCooldown(e, 'gclog')
 	return true;
 }
 async function getAuthKey(e, user,data={
@@ -418,7 +469,7 @@ async function getAuthKey(e, user,data={
 	if (!e.uid) {
 		e.uid = e?.runtime?.user?._regUid
 	}
-	e.region = getServer(e.uid)
+	e.region = utils.getServer(e.uid)
 	let authkeyrow = await user.getData("authKey", data);
 	if (!authkeyrow?.data) {
 		e.reply(`uid:${e.uid},authkey获取失败：` + (authkeyrow.message.includes("登录失效") ? "请重新绑定stoken" : authkeyrow.message))
@@ -474,7 +525,7 @@ export async function bindStoken(e, uid = '', hideUidOutput = false, existingCoo
 	let user = new User(e);
 	await user.cookie(e)
 	e.uid = uid || e.uid
-	e.region = getServer(e.uid)
+	e.region = utils.getServer(e.uid)
 	e.cks = msg.replace(/;/g, '&').replace(/stuid/, "uid")
 	e.sk = await utils.getCookieMap(msg)
 	let isOs = String(e.uid || '').charAt(0) > '5';
@@ -484,7 +535,7 @@ export async function bindStoken(e, uid = '', hideUidOutput = false, existingCoo
 		: await user.getData("bbsGetCookie", { cookies: e.cks, isOs }, false)
 	if (!res?.data) {
 		e.uid = "64"
-		e.region = getServer(e.uid)
+		e.region = utils.getServer(e.uid)
 		res = await user.getData("bbsGetCookie", { cookies: e.cks, isOs: true, method: 'post' }, false)
 		if (!res?.data) {
 			await e.reply(`绑定Stoken失败，异常：${res?.message}\n请发送【stoken帮助】查看配置教程重新配置~`);
@@ -581,7 +632,7 @@ export async function updCookie(e) {
 		const sourceRecord = useGenshinExchange && genshinRecord ? genshinRecord : record;
 		const roleUid = String(sourceRecord.uid || record.uid || '');
 		e.uid = roleUid || '1';
-		e.region = roleUid ? getServer(roleUid) : 'cn_gf01';
+		e.region = roleUid ? utils.getServer(roleUid) : 'cn_gf01';
 
 		const mid = String(sourceRecord.mid || record.mid || genshinRecord?.mid || '').trim();
 		const stokenValue = String(sourceRecord.stoken || record.stoken || genshinRecord?.stoken || '').trim();
@@ -700,23 +751,4 @@ export async function updCookie(e) {
 	}
 	await utils.replyMake(e, sendMsg, 0);
 	return true;
-}
-
-function getServer(uid) {
-	switch (String(uid)[0]) {
-		case '1':
-		case '2':
-			return 'cn_gf01'
-		case '5':
-			return 'cn_qd01'
-		case '6':
-			return 'os_usa'
-		case '7':
-			return 'os_euro'
-		case '8':
-			return 'os_asia'
-		case '9':
-			return 'os_cht'
-	}
-	return 'cn_gf01'
 }

@@ -1,9 +1,6 @@
 import fs from "fs";
 import lodash from "lodash";
 import {
-	createRequire
-} from "module";
-import {
 	exec
 } from "child_process";
 import {
@@ -20,7 +17,8 @@ let cfgMap = {
 	"星铁图鉴":'sr.Search',
 	"星铁匹配":'sr.Atlas'
 };
-let sysCfgReg = `^#图鉴设置\s*(${lodash.keys(cfgMap).join("|")})?\s*(.*)$`;
+const sysCfgReg = '^#图鉴设置.*$'
+const settingPattern = new RegExp(`^(${Object.keys(cfgMap).join("|")})\\s*(?:\\+\\s*)?(.*)$`)
 export const rule = {
 	updateMiaoPlugin: {
 		hashMark: true,
@@ -43,30 +41,22 @@ export async function sysCfg(e, {
 		return true;
 	}
 
-	let cfgReg = new RegExp(sysCfgReg);
-	let regRet = cfgReg.exec(e.msg);
-
-	if (!regRet) {
-		return true;
-	}
-
-	if (regRet[1]) {
-
-		// 设置模式
-		let val = regRet[2] || "";
-		
-		let cfgKey = cfgMap[regRet[1]];
-
-		if (cfgKey === "sys.scale") {
-			val = Math.min(200, Math.max(50, val * 1 || 100));
-		}else if(cfgKey==='mhy.qrcode'){
-			val= Math.min(3,Math.max(val,0));
-		} else {
-			val = !/关闭/.test(val);
+	const command = (e.original_msg || e.msg).trim().replace(/^＃/, '#')
+	const option = command.replace(/^#图鉴设置/, '').trim()
+	if (option) {
+		const match = settingPattern.exec(option)
+		const key = match && cfgMap[match[1]]
+		const value = match?.[2]?.trim()
+		const qr = key === 'mhy.qrcode'
+		if (!key || !(qr ? /^[0-3]$/ : /^(开启|关闭)$/).test(value)) {
+			await e.reply('设置格式有误，请使用 #图鉴设置 星铁图鉴 开启 或 #图鉴设置 扫码绑定 0（可选 0～3）')
+			return true
 		}
-
-		if (cfgKey) {
-			Cfg.set(cfgKey, val);
+		try {
+			Cfg.set(key, qr ? Number(value) : value === '开启')
+		} catch (error) {
+			await e.reply('保存设置失败，请检查 config/config.json')
+			return true
 		}
 	}
 	let cfg = {
@@ -74,7 +64,7 @@ export async function sysCfg(e, {
 		Atlas: getStatus("sys.Atlas",false),
 		isSk: getStatus("ck.sk",false),
 		qrcode:Cfg.get("mhy.qrcode", 0),
-		bg: await rodom(), //获取底图
+		bg: randomBackground(),
 		Atlasall:getStatus("Atlas.all",false),
 		srAtlas:getStatus("sr.Atlas",false),
 		srSearch:getStatus("sr.Search",false),
@@ -89,14 +79,9 @@ export async function sysCfg(e, {
 	});
 }
 
-const rodom = async function() {
-	var image = fs.readdirSync(`./plugins/xiaoyao-cvs-plugin/resources/admin/imgs/bg`);
-	var list_img = [];
-	for (let val of image) {
-		list_img.push(val)
-	}
-	var imgs = list_img.length == 1 ? list_img[0] : list_img[lodash.random(0, list_img.length - 1)];
-	return imgs;
+function randomBackground() {
+	const images = fs.readdirSync('./plugins/xiaoyao-cvs-plugin/resources/admin/imgs/bg')
+	return lodash.sample(images)
 }
 
 const checkAuth = async function(e) {
