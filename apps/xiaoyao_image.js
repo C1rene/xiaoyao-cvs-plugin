@@ -67,13 +67,13 @@ async function getBasicEvent(e) {
 	let name, type;
 	name = aliases('Basic_Event').get(msg) || aliases('wuqi_tujian').get(msg)
 	type = `basicInfo_tujian/event`
-	send_Msg(e, type, name)
+	await send_Msg(e, type, name)
 	return true;
 }
 
 /** 获取角色卡片的原图 */
 export async function getBasicVoide(e) {
-	if (!e.hasReply && !e.source) {
+	if (!e.source) {
 		return true
 	}
 	// 引用的消息不是自己的消息
@@ -92,21 +92,27 @@ export async function getBasicVoide(e) {
 		source = (await e.friend.getChatHistory(e.source.time, 1)).pop()
 	}
 	if (source) {
-		let imgPath = await redis.get(`xiaoyao:basic:${source.message_id}`)
-		if (imgPath) {
-			e.reply([segment.video(`file://${imgPath}`)])
+		const key = `xiaoyao:basic:${source.message_id}`
+		let video
+		try {
+			video = await redis.get(key)
+		} catch {
+			Bot.logger.warn('[图鉴] 读取动态缓存失败')
+		}
+		if (video && isVideoFile(video)) {
+			await e.reply([segment.video(`file://${video}`)])
 			return true
 		}
 		if (source.time) {
 			let time = new Date()
 			// 对at错图像的增加嘲讽...
 			if (time / 1000 - source.time < 3600) {
-				e.reply([segment.image(process.cwd() + '/plugins/miao-plugin/resources/common/face/what.jpg')])
+				await e.reply([segment.image(process.cwd() + '/plugins/miao-plugin/resources/common/face/what.jpg')])
 				return true
 			}
 		}
 	}
-	e.reply('消息太过久远了，俺也忘了动态是啥了，下次早点来吧~')
+	await e.reply('消息太过久远了，俺也忘了动态是啥了，下次早点来吧~')
 	return true
 }
 export async function roleInfo(e) {
@@ -117,7 +123,7 @@ export async function roleInfo(e) {
 	let name;
 	if (["10000005", "10000007", "20000000"].includes(id+"")) {
 		if (!["风主", "岩主", "雷主", "草主", "水主", "火主"].includes(msg)) {
-			e.reply("请选择：风主图鉴、岩主图鉴、雷主图鉴、草主图鉴、水主图鉴、火主图鉴");
+			await e.reply("请选择：风主图鉴、岩主图鉴、雷主图鉴、草主图鉴、水主图鉴、火主图鉴");
 			return true;
 		}
 		name = msg;
@@ -131,7 +137,7 @@ export async function roleInfo(e) {
 		type = `basicInfo_tujian/role/${name}`
 	}
 	if (!name) return false;
-	send_Msg(e, type, name)
+	await send_Msg(e, type, name)
 	return true;
 }
 
@@ -146,10 +152,14 @@ const filePath = async function (e) {
 		}
 		let path = `${pathPlus}${val}/${msg}.png`
 		if (fs.existsSync(path)) {
-			e.reply(segment.image(`file://${path}`));
+			await e.reply(segment.image(`file://${path}`));
 			return true;
 		}
 	}
+}
+
+function isVideoFile(path) {
+	return path.endsWith('.mp4') && fs.statSync(path, { throwIfNoEntry: false })?.isFile()
 }
 
 const send_Msg = async function (e, type, name) {
@@ -169,21 +179,31 @@ const send_Msg = async function (e, type, name) {
 	if (!fs.existsSync(path)) {
 		return false;
 	}
-	let msg = segment.image(`file://${path}`)
+	const video = path.replace(/\.png$/i, '.mp4')
+	const hasVideo = isVideoFile(video)
+	const asVideo = hasVideo && /动态|幻影/.test(e.msg)
+	let sent
 	try {
-		if (/动态|幻影/.test(e.msg)) msg = segment.video(`file://${path.replace(/\.png|\.jpg/, '.mp4')}`)
-	} catch (error) {
-		Bot.logger.error(`发送七圣动态数据失败:` + error)
-		// error
+		const msg = asVideo ? segment.video(`file://${video}`) : segment.image(`file://${path}`)
+		sent = await e.reply(msg)
+	} catch {
+		Bot.logger.error('[图鉴] 发送图鉴失败')
+		return true
 	}
-	let { message_id } = await e.reply(msg);
-	await redis.set(`xiaoyao:basic:${message_id}`, path.replace(/\.png|\.jpg/, '.mp4'), 10800); //三小时
+	// 只有能被引用的图片且存在对应视频时才缓存。
+	if (hasVideo && !asVideo && sent?.message_id != null) {
+		try {
+			await redis.set(`xiaoyao:basic:${sent.message_id}`, video, { EX: 10800 })
+		} catch {
+			Bot.logger.warn('[图鉴] 写入动态缓存失败')
+		}
+	}
 	return true;
 }
 export async function Atlas_list(e) {
 	const name = e.msg.replace(/#|井/g, "")
 	const items = aliases('Atlas_list').get(name)
 	if (!items) return false
-	await utils.replyMake(e, [`当前选择【${name}】`, "请选择:\n" + items.join("\n")], 0)
+	await utils.replyMake(e, [`当前选择【${name}】`, "请选择:\n" + items.join("\n")])
 	return true
 }

@@ -36,9 +36,6 @@ git clone --depth=1 https://github.com/C1rene/xiaoyao-cvs-plugin.git ./plugins/x
 1. 发送 【#**信息】 进行触发，例如发送 #刻晴信息，即可返回对应的图片信息。
 2. 发送 【#图鉴插件更新】获取最新代码。
 3. 别名文件在 /xiaoyao-cvs-plugin/resources/Atlas_alias 目录下面，当前只支持武器、食物、原魔、七圣召唤的别名。
-4. 发送 #图鉴帮助 获取帮助面板。
-5. 发送 #图鉴设置 获取图鉴管理面板。(如果图鉴喊不出来，大概率是没开设置)
-6. 发送 #图鉴版本 获取图鉴更新日志。
-7. 其余具体功能通过 #图鉴帮助 #图鉴版本 查看。
-8. 默认配置文件位于 ./plugins/xiaoyao-cvs-plugin/defSet/config.json
-9. 支持stoken绑定以及相关的操作。如：【#更新抽卡记录】
+4. 发送 #图鉴设置 查看图鉴管理面板。
+5. 默认配置文件位于 ./plugins/xiaoyao-cvs-plugin/defSet/config.json
+6. 仅支持扫码绑定。请发送【#扫码登录】，扫码确认后由本插件保存 SK 并同步至 genshin。已有账号使用【#刷新ck】更新登录状态。请勿在聊天中发送 CK 或 SK。

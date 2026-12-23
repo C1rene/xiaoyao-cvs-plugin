@@ -13,9 +13,9 @@ export function supportGuoba() {
     pluginInfo: {
       name: 'xiaoyao-cvs-plugin',
       title: 'xiaoyao-cvs-Plugin',
-      author: '@逍遥 @cvs',
-      authorLink: 'https://gitee.com/Ctrlcvs',
-      link: 'https://gitee.com/Ctrlcvs/xiaoyao-cvs-plugin',
+      author: '@C1rene',
+      authorLink: 'https://github.com/C1rene',
+      link: 'https://github.com/C1rene/xiaoyao-cvs-plugin',
       isV3: true,
       description: '提供原神、星穹铁道图鉴及账号凭证管理功能',
       // 显示图标，此为个性化配置
@@ -47,10 +47,6 @@ export function supportGuoba() {
         },
         { component: 'SOFT_GROUP_BEGIN', label: '系统设置' },
         {
-          field: 'ck.sk', label: '拦截绑定ck自动获取stoken', component: 'Switch',
-          bottomHelpMessage: '与 #图鉴设置获取sk 共用开关。'
-        },
-        {
           field: 'mhy.qrcode', label: '扫码绑定', component: 'Select',
           componentProps: {
             allowClear: false,
@@ -61,10 +57,6 @@ export function supportGuoba() {
               { label: '3 · 禁用', value: 3 }
             ]
           }
-        },
-        {
-          field: 'sys.help', label: '图鉴作为默认帮助', component: 'Switch',
-          bottomHelpMessage: '关闭后仍可使用 #图鉴帮助。'
         }
       ],
       getConfigData() {

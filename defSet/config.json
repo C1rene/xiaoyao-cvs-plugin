@@ -1,7 +1,6 @@
 {
   "sys": {
-    "Atlas": false,
-    "help": false
+    "Atlas": false
   },
   "sr": {
     "Search": true,
@@ -9,9 +8,6 @@
   },
   "Atlas": {
     "all": true
-  },
-  "ck": {
-    "sk": false
   },
   "mhy": {
     "qrcode": 0

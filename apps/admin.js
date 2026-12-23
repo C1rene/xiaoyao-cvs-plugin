@@ -9,9 +9,7 @@ import {
 import Common from "../components/Common.js";
 
 let cfgMap = {
-	"帮助": "sys.help",
 	"匹配": "sys.Atlas",
-	"获取sk":"ck.sk",
 	"目录":"Atlas.all",
 	"扫码绑定":'mhy.qrcode',
 	"星铁图鉴":'sr.Search',
@@ -21,14 +19,10 @@ const sysCfgReg = '^#图鉴设置.*$'
 const settingPattern = new RegExp(`^(${Object.keys(cfgMap).join("|")})\\s*(?:\\+\\s*)?(.*)$`)
 export const rule = {
 	updateMiaoPlugin: {
-		hashMark: true,
-		reg: "^#图鉴插件(强制)?更新",
-		describe: "【#管理】图鉴更新",
+		reg: "^#图鉴插件(强制)?更新"
 	},
 	sysCfg: {
-		hashMark: true,
-		reg: sysCfgReg,
-		describe: "【#管理】系统设置"
+		reg: sysCfgReg
 	}
 };
 
@@ -37,7 +31,7 @@ const _path = process.cwd();
 export async function sysCfg(e, {
 	render
 }) {
-	if (!await checkAuth(e)) {
+	if (!e.isMaster) {
 		return true;
 	}
 
@@ -60,9 +54,7 @@ export async function sysCfg(e, {
 		}
 	}
 	let cfg = {
-		help: getStatus("sys.help", false),
 		Atlas: getStatus("sys.Atlas",false),
-		isSk: getStatus("ck.sk",false),
 		qrcode:Cfg.get("mhy.qrcode", 0),
 		bg: randomBackground(),
 		Atlasall:getStatus("Atlas.all",false),
@@ -84,13 +76,6 @@ function randomBackground() {
 	return lodash.sample(images)
 }
 
-const checkAuth = async function(e) {
-	return await e.checkAuth({
-		auth: "master",
-		replyMsg: `只有主人才能命令我哦~
-    (*/ω＼*)`
-	});
-}
 const getStatus = function(rote, def = true) {
 	if (Cfg.get(rote, def)) {
 		return `<div class="cfg-status" >已开启</div>`;
@@ -103,7 +88,7 @@ const getStatus = function(rote, def = true) {
 let timer;
 
 export async function updateMiaoPlugin(e) {
-	if (!await checkAuth(e)) {
+	if (!e.isMaster) {
 		return true;
 	}
 	let isForce = e.msg.includes("强制");
@@ -137,7 +122,7 @@ export async function updateMiaoPlugin(e) {
 				if (error) {
 					e.reply("自动重启失败，请手动重启以应用新版图鉴插件。\nError code: " + error.code + "\n" +
 						error.stack + "\n");
-					Bot.logger.error('重启失败\n${error.stack}');
+					Bot.logger.error(`重启失败\n${error.stack}`);
 					return true;
 				} else if (stdout) {
 					Bot.logger.mark("重启成功，运行已转为后台，查看日志请用命令：npm run log");

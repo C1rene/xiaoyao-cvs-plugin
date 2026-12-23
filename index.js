@@ -1,4 +1,4 @@
-import { currentVersion } from './components/Changelog.js'
+import { currentVersion } from './components/Version.js'
 
 Bot.logger = logger
 

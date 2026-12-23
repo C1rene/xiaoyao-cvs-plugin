@@ -1,5 +1,5 @@
 import _ from 'lodash';
-import moment from 'moment';
+import { cnServer, getGameFromBiz, isDomesticContext, isDomesticUid } from '../../../genshin/model/mys/serverType.js'
 export async function sleepAsync(sleepms) {
 	return new Promise((resolve, reject) => {
 		setTimeout(() => {
@@ -8,78 +8,51 @@ export async function sleepAsync(sleepms) {
 	});
 }
 
-export function randomString(length, os = false) {
+export function randomString(length) {
 	let randomStr = '';
 	for (let i = 0; i < length; i++) {
-		randomStr += _.sample(os ? '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' :
-			'abcdefghijklmnopqrstuvwxyz0123456789');
+		randomStr += _.sample('abcdefghijklmnopqrstuvwxyz0123456789');
 	}
 	return randomStr;
 }
-export async function redisDel(userId, type = 'bbs') {
-	return await redis.del(`xiaoyao:${type}:${userId}`)
-}
-export async function redisGet(userId, type = 'bbs') {
-	return JSON.parse(await redis.get(`xiaoyao:${type}:${userId}`))
-}
-export async function redisSet(userId="all", type = 'bbs', data, time=0) {
-	var dayTime = moment(Date.now()).add('days', 1).format('YYYY-MM-DD 00:00:00')
-	var new_date = (new Date(dayTime).getTime() - new Date().getTime()) / 1000 //获取隔天凌晨的时间差
-	if (time!==0) {
-		new_date = time
-	}
-	return await redis.set(`xiaoyao:${type}:${userId}`, JSON.stringify(data), {
-		EX: parseInt(new_date)
-	});
-}
 
-export async function replyMake(e, _msg, lenght) {
+export async function replyMake(e, messages) {
 	const bot = e.bot || Bot
 	let nickname = bot.nickname;
 	if (e.isGroup && bot.getGroupMemberInfo) try {
 		const info = await bot.getGroupMemberInfo(e.group_id, bot.uin)
 		nickname = info.card || info.nickname
 	} catch {}
-	let msgList = [];
-	for (let [index, item] of Object.entries(_msg)) {
-		if (index < lenght) {
-			continue;
-		}
-		msgList.push({
-			message: item,
-			nickname: nickname,
-			user_id: bot.uin
-		})
-	}
-	if (e.isGroup) {
-		msgList = await e.group.makeForwardMsg(msgList)
-	} else {
-		msgList = await e.friend.makeForwardMsg(msgList)
-	}
-	if (e._reply) {
-		e._reply(msgList);
-	} else {
-		e.reply(msgList);
-	}
+	const entries = messages.map(message => ({ message, nickname, user_id: bot.uin }))
+	const target = e.isGroup ? e.group : e.friend
+	const forward = await target.makeForwardMsg(entries)
+	await e.reply(forward)
 }
 
+// 原神抽卡与 Genshin 采用同一套官服、B 服和 UID 校验规则。
 export function getServer(uid) {
-	switch (String(uid)[0]) {
-		case '1':
-		case '2':
-			return 'cn_gf01' // 官服
-		case '5':
-			return 'cn_qd01' // B服
-		case '6':
-			return 'os_usa' // 美服
-		case '7':
-			return 'os_euro' // 欧服
-		case '8':
-			return 'os_asia' // 亚服
-		case '9':
-			return 'os_cht' // 港澳台服
+	return uid ? cnServer(uid, 'gs') : ''
+}
+
+// 扫码存档以角色 UID 为键，暂未查到角色时以 stuid 为键。
+export function isCnRecord(record, key) {
+	if (record?.type !== 'mys' || !record.userId || !record.stuid || !record.stoken || !record.ltoken || !record.mid) return false
+	const { uid, region, game_biz: biz } = record
+	if (!region || !isDomesticContext(region, biz)) return false
+	if (record.pendingRoleQuery === true) {
+		return uid === '' && String(key) === String(record.stuid)
 	}
-	return 'cn_gf01'
+	const game = getGameFromBiz(biz)
+	return !!game && String(key) === String(uid) && isDomesticUid(uid, game)
+}
+
+export function selectStoken(records, uid) {
+	const current = records?.[uid]
+	if (current) return isCnRecord(current, uid) ? current : {}
+	for (const [key, item] of Object.entries(records || {})) {
+		if (isCnRecord(item, key)) return item
+	}
+	return {}
 }
 export function buildV2Cookie({ ltuid, ltoken, cookieToken, mid }) {
 	const accountId = String(ltuid ?? '').trim();
@@ -89,24 +62,19 @@ export function buildV2Cookie({ ltuid, ltoken, cookieToken, mid }) {
 	return `ltuid_v2=${accountId};account_id_v2=${accountId};cookie_token_v2=${cookieTokenValue};ltoken_v2=${ltokenValue};ltmid_v2=${midValue};account_mid_v2=${midValue};`;
 }
 
-export async function getCookieMap(cookie) {
-	let cookieArray = cookie.replace(/\s*/g, "").split(";");
-	let cookieMap = new Map();
-	for (let item of cookieArray) {
-		let entry = item.replace('=','~').split("~");
-		if (!entry[0]) continue;
-		cookieMap.set(entry[0], entry[1]);
-	}
-	return cookieMap || {};
+export function getV2AccountId(cookie) {
+	const text = String(cookie || '')
+	return text.match(/(?:^|;)\s*ltuid_v2\s*=\s*(\d+)\s*(?:;|$)/)?.[1]
+		|| text.match(/(?:^|;)\s*account_id_v2\s*=\s*(\d+)\s*(?:;|$)/)?.[1]
 }
 
 export default {
-	sleepAsync,redisDel,
+	sleepAsync,
 	getServer,
+	isCnRecord,
+	selectStoken,
 	replyMake,
 	randomString,
-	redisGet,
-	redisSet,
-	getCookieMap,
+	getV2AccountId,
 	buildV2Cookie
 }

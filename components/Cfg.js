@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import lodash from 'lodash'
 
 const defaults = fileURLToPath(new URL('../defSet/config.json', import.meta.url))
 const directory = fileURLToPath(new URL('../config/', import.meta.url))
@@ -16,7 +15,7 @@ if (!fs.existsSync(file)) {
 
 function readConfig(path) {
   const values = JSON.parse(fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, ''))
-  if (!lodash.isPlainObject(values)) throw new Error('配置文件应为 JSON 对象')
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('配置文件应为 JSON 对象')
   return values
 }
 
@@ -24,17 +23,22 @@ const base = readConfig(defaults)
 const keys = Object.keys(base).flatMap(group => Object.keys(base[group]).map(key => group + '.' + key))
 function normalize(key, value) {
   if (key === 'mhy.qrcode') {
-    if (/^[0-3]$/.test(String(value)) && ['number', 'string'].includes(typeof value)) return Number(value)
+    if (Number.isInteger(value) && value >= 0 && value <= 3) return value
     throw new Error('扫码绑定必须是 0、1、2 或 3')
   }
-  if (value === true || value === 'true' || value === 1) return true
-  if (value === false || value === 'false' || value === 0) return false
-  throw new Error(key + ' 必须是开关值')
+  if (typeof value !== 'boolean') throw new Error(key + ' 必须是开关值')
+  return value
 }
 
+// 只保留当前配置项，已有配置不从默认文件补字段。
 function load() {
-  const data = lodash.defaultsDeep(readConfig(file), base)
-  for (const key of keys) lodash.set(data, key, normalize(key, lodash.get(data, key)))
+  const values = readConfig(file)
+  const data = {}
+  for (const key of keys) {
+    const [group, field] = key.split('.')
+    const value = values[group]?.[field]
+    if (value !== undefined) (data[group] ??= {})[field] = normalize(key, value)
+  }
   return data
 }
 
@@ -43,12 +47,13 @@ try {
   cfg = load()
 } catch (err) {
   console.error('[xiaoyao] 无法读取 config/config.json，已保留原文件，本次使用默认设置。' + err.message)
-  cfg = lodash.cloneDeep(base)
+  cfg = structuredClone(base)
 }
 
 let Cfg = {
-  get(rote, def = '') {
-    return lodash.get(cfg, rote, def)
+  get(key, def = '') {
+    const [group, field] = key.split('.')
+    return cfg[group]?.[field] ?? def
   },
   set(rote, val) {
     Cfg.setMany({ [rote]: val })
@@ -57,8 +62,12 @@ let Cfg = {
   setMany(values) {
     const next = load()
     for (const key of keys) {
-      const value = lodash.get(values, key)
-      if (value !== undefined) lodash.set(next, key, normalize(key, value))
+      const [group, field] = key.split('.')
+      let value = Object.hasOwn(values, key) ? values[key] : values[group]?.[field]
+      if (value === undefined) value = next[group]?.[field]
+      if (key === 'mhy.qrcode' && typeof value === 'string' && /^[0-3]$/.test(value)) value = Number(value)
+      next[group] ??= {}
+      next[group][field] = normalize(key, value)
     }
     const temp = file + '.' + process.pid + '.tmp'
     try {
@@ -69,24 +78,8 @@ let Cfg = {
     }
     cfg = next
   },
-  scale(pct = 1) {
-    let scale = Cfg.get("sys.scale", 100);
-    scale = Math.min(2, Math.max(0.5, scale / 100));
-    pct = pct * scale;
-    return `style=transform:scale(${pct})`;
-  },
-  isDisable(e, rote) {
-    if (Cfg.get(rote, true)) {
-      return false;
-    }
-    if (/^#*图鉴/.test(e.msg || "")) {
-      return false;
-    }
-    return true;
-  },
-  /** 合并默认配置和用户配置 */
   merged() {
-    return lodash.merge({}, cfg)
+    return structuredClone(cfg)
   }
 };
 

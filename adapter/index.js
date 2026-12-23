@@ -1,7 +1,8 @@
 import plugin from '../../../lib/plugins/plugin.js'
 import * as Atlas from '../apps/index.js'
+import { replyDeleteSk } from '../apps/user.js'
+import { currentDeleteMenu } from '../model/skDeleteMenu.js'
 import { render } from './render.js'
-import { checkAuth, getMysApi } from './mys.js'
 
 const routes = Object.entries(Atlas.rule).map(([fn, rule]) => [fn, new RegExp(rule.reg)])
 // 星铁前缀先匹配星铁图鉴，未命中时仍允许原神图鉴接手。
@@ -15,7 +16,8 @@ export class atlas extends plugin {
   constructor (e) {
     let rule = {
       reg: '.+',
-      fnc: 'dispatch'
+      fnc: 'dispatch',
+      log: false
     }
     super({
       name: 'xiaoyao-cvs-plugin',
@@ -24,9 +26,25 @@ export class atlas extends plugin {
       priority: 50,
       rule: [rule],
     })
-    Object.defineProperty(rule, 'log', {
-      get: () => !!this.isDispatch
-    })
+  }
+
+  // 在框架过滤非指令和纯图片之前，仅接管发起人在原会话中的下一条消息。
+  getContext (type, isGroup) {
+    if (!type && !isGroup) {
+      const menu = currentDeleteMenu(this.e)
+      if (menu) return { onDeleteReply: menu }
+    }
+    return super.getContext?.(type, isGroup)
+  }
+
+  async onDeleteReply (menu) {
+    try {
+      return await replyDeleteSk(this.e, menu)
+    } catch (error) {
+      logger.error('[SK删除] 处理选择失败', error?.name)
+      await this.e.reply('删除 SK 时发生错误，请核对绑定情况。')
+      return true
+    }
   }
 
   accept () {
@@ -38,13 +56,13 @@ export class atlas extends plugin {
     if (!msg) {
       return false
     }
-    e.checkAuth = async function (cfg) {
-      return await checkAuth(e, cfg)
-    }
-    e.getMysApi = async function (cfg) {
-      return await getMysApi(e, cfg)
-    }
     msg = msg.replace(/#|＃/, '#').trim()
+    // 仅展开这两条指令的游戏前缀，不改写其他插件收到的消息。
+    const shortcut = /^([,，.．。｡])(刷新ck|扫码登录)$/.exec(msg)
+    if (shortcut) {
+      const prefix = /[,，]/.test(shortcut[1]) ? '#星布' : '#因缘'
+      msg = prefix + shortcut[2]
+    }
     const rules = /^(?:\*|#(?:星铁|星穹铁道))/.test(msg) ? srRoutes : routes
     for (const [fn, pattern] of rules) {
       if (Atlas[fn] && pattern.test(msg)) {

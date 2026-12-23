@@ -14,6 +14,7 @@ function roleIndex() {
     return load('character/data.json', rows => {
         const roles = new Map()
         for (const role of Object.values(rows)) {
+            if (!role?.name || !Array.isArray(role.names)) continue
             for (const name of [role.name, ...role.names]) roles.set(name, role)
         }
         return roles
@@ -29,6 +30,7 @@ function weaponIndex() {
             index.get(key).push(item)
         }
         for (const item of Object.values(rows)) {
+            if (!item?.name || !Array.isArray(item.names) || !Array.isArray(item.suitRole) || !Array.isArray(item.belongRole)) continue
             for (const key of new Set([item.name, ...item.names, ...item.suitRole])) add(byName, key, item)
             for (const owner of [].concat(item.belongRole)) add(byOwner, owner, item)
         }
@@ -55,6 +57,10 @@ export async function AtlasAlias(e, {render}) {
     const start = Date.now()
     const roles = roleIndex()
     const result = await GetRoleData(e, roles) || await GetWeaPonData(e, roles)
+    if (result?.error) {
+        await e.reply(result.error)
+        return true
+    }
     if (!result?.url) return false
     return sendMsg(e, {render}, result.data, result.url, start)
 }
@@ -86,12 +92,15 @@ export async function GetRoleData(e, roles = roleIndex()) {
     }
     if(/开拓者/.test(name)){
         // roleName = "开拓者 (火)"
-        e.reply("开拓者图鉴暂不支持查询")
+        await e.reply("开拓者图鉴暂不支持查询")
         return false
     }
     const data = lodash.cloneDeep(load(`character/${roleName}/data.json`))
     const items = load('items/data.json')
-    if(!data) return false
+    if (!data?.baseAttr || !data.growAttr || !data.skill_tree || !data.skillsData ||
+        !Array.isArray(data.materials) || !items['213'] || !items['2']) {
+        return { error: '星铁角色图鉴资源不完整，请检查角色和材料数据。' }
+    }
 
     let baseAttr=[{key:'sp',name:'能量',num:data.sp}]
     let baseObj={
@@ -182,14 +191,18 @@ export async function GetWeaPonData(e, roles = roleIndex()) {
         }
     }
     roleData = lodash.cloneDeep(roleData)
-    roleData.material = materials(roleData.material, load('items/data.json'), [], true)
+    const items = load('items/data.json')
+    if (!roleData.fullValues || !Array.isArray(roleData.material) || !items['2']) {
+        return { error: '星铁光锥图鉴资源不完整，请检查光锥和材料数据。' }
+    }
+    roleData.material = materials(roleData.material, items, [], true)
     for (const item of Object.keys(roleData.fullValues)) {
         const { base, stop } = roleData.fullValues[item]
         roleData.fullValues[item] = { base: parseInt(base), stop: parseInt(stop) }
     }
     roleData.suitRole = roleData.suitRole.map(item => {
         const info = lodash.cloneDeep(roles.get(item))
-        if (roleData.belongRole.includes(item)) info.isUp = true
+        if (info && roleData.belongRole.includes(item)) info.isUp = true
         return info
     })
     return {data: roleData, url: 'sr/weapon/index'}
